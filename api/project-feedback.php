@@ -49,12 +49,24 @@ if ($topic==='Другое') $topic.=': '.field($data,'topicOther',200,true);
 $org=field($data,'org',200);
 $contact=field($data,'contact',200);
 $description=field($data,'description',4000,true);
+// Until explicit production activation, only authenticated operators may submit synthetic tests.
+$publicGate=dirname(__DIR__).'/.private/project-feedback-public.enabled.php';
+$publicEnabled=is_readable($publicGate) && (require $publicGate)===true;
+if (!$publicEnabled) {
+    if (!session_start()) fail(503,'Форма временно недоступна.');
+    $adminGate=dirname(__DIR__).'/.private/project-feedback-admin.enabled.php';
+    if (empty($_SESSION['conference_dashboard_auth']) || !is_readable($adminGate) || (require $adminGate)!==true) {
+        session_write_close();
+        fail(403,'Приём обращений пока не открыт. Форма доступна для внутреннего тестирования.');
+    }
+} else {
+    session_name('rclsmo_project_feedback');
+    session_set_cookie_params(['lifetime'=>0,'path'=>'/api/project-feedback.php','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
+    if (!session_start()) fail(503,'Форма временно недоступна.');
+}
 // Basic browser throttle; production hosting should additionally limit requests by IP.
-session_name('rclsmo_project_feedback');
-session_set_cookie_params(['lifetime'=>0,'path'=>'/api/project-feedback.php','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
-if (!session_start()) fail(503,'Форма временно недоступна.');
-if (time()-(int)($_SESSION['last_attempt'] ?? 0)<15) {session_write_close();fail(429,'Подождите немного перед повторной отправкой.');}
-$_SESSION['last_attempt']=time();
+if (time()-(int)($_SESSION['project_feedback_last_attempt'] ?? 0)<15) {session_write_close();fail(429,'Подождите немного перед повторной отправкой.');}
+$_SESSION['project_feedback_last_attempt']=time();
 session_write_close();
 try {
     // Reuse the production connection used by conference-feedback.php.
