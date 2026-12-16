@@ -18,7 +18,8 @@ const SITE_NAV = [
             { id: 'conf-sen-2025', href: '/conf_sen2025', label: 'Сентябрь 2025' }
         ]
     },
-    { id: 'about', href: '/about', label: 'О центре' }
+    { id: 'about', href: '/about', label: 'О центре' },
+    { id: 'project-feedback', href: '/project-feedback/', label: 'Обратная связь' }
 ];
 
 function escapeHtml(text) {
