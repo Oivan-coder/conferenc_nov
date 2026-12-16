@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-// Server-side only. No database or credentials in the public repository.
+// Reuse existing server-only PDO configuration.
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
@@ -25,31 +25,6 @@ function option(array $data, string $name, array $options): int {
         fail(422, 'Выберите допустимый вариант ответа.');
     }
     return (int)$value;
-}
-function b64url(string $s): string {return rtrim(strtr(base64_encode($s), '+/', '-_'), '=');}
-function postGoogle(string $url, string $body, array $headers): array {
-    $ch = curl_init($url);
-    if ($ch === false) throw new RuntimeException('curl init');
-    curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$body,CURLOPT_HTTPHEADER=>$headers,
-        CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,
-        CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2]);
-    $raw = curl_exec($ch);
-    $status = (int)curl_getinfo($ch,CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    if (!is_string($raw) || $status < 200 || $status >= 300) throw new RuntimeException('Google HTTP '.$status);
-    $decoded=json_decode($raw,true);
-    if (!is_array($decoded)) throw new RuntimeException('Google response');
-    return $decoded;
-}
-function privateFile(string $path): array {
-    $resolved=realpath($path);
-    $root=realpath((string)($_SERVER['DOCUMENT_ROOT'] ?? ''));
-    if ($resolved===false || $root===false || $resolved===$root || strpos($resolved,$root.DIRECTORY_SEPARATOR)===0 || !is_readable($resolved)) {
-        throw new RuntimeException('Private config missing or exposed');
-    }
-    $data=json_decode((string)file_get_contents($resolved),true);
-    if (!is_array($data)) throw new RuntimeException('Private config invalid');
-    return $data;
 }
 if (($_SERVER['REQUEST_METHOD'] ?? '')!=='POST') {header('Allow: POST');fail(405,'Используйте форму на сайте.');}
 if (!in_array($_SERVER['HTTP_ORIGIN'] ?? '', ['https://rclsmo.ru','https://www.rclsmo.ru'], true)) fail(403,'Недопустимый источник запроса.');
@@ -82,36 +57,17 @@ if (time()-(int)($_SESSION['last_attempt'] ?? 0)<15) {session_write_close();fail
 $_SESSION['last_attempt']=time();
 session_write_close();
 try {
-    $configPath=getenv('RCLSMO_FEEDBACK_CONFIG') ?: dirname((string)$_SERVER['DOCUMENT_ROOT']).'/private/feedback/rclsmo-feedback.json';
-    $cfg=privateFile($configPath);
-    // Disabled until operator has approved data handling and completed hosting setup.
-    if (($cfg['enabled'] ?? false)!==true) fail(503,'Приём обращений пока не открыт.');
-    $keyPath=(string)($cfg['service_account_file'] ?? '');
-    if ($keyPath==='') throw new RuntimeException('Service account path missing');
-    if ($keyPath[0] !== '/') $keyPath=dirname($configPath).'/'.$keyPath;
-    $key=privateFile($keyPath);
-    $spreadsheet=(string)($cfg['spreadsheet_id'] ?? '');
-    $tab=(string)($cfg['sheet_name'] ?? 'Обратная связь — сайт');
-    if (!preg_match('/^[A-Za-z0-9_-]+$/D',$spreadsheet) || $tab==='') throw new RuntimeException('Invalid spreadsheet config');
-    $now=time();
-    $jwt=b64url(json_encode(['alg'=>'RS256','typ'=>'JWT'])).'.'.b64url(json_encode([
-        'iss'=>$key['client_email'] ?? '', 'scope'=>'https://www.googleapis.com/auth/spreadsheets',
-        'aud'=>'https://oauth2.googleapis.com/token','iat'=>$now,'exp'=>$now+3600]));
-    if (!openssl_sign($jwt,$signature,(string)($key['private_key'] ?? ''),OPENSSL_ALGO_SHA256)) throw new RuntimeException('Signing failed');
-    $token=postGoogle('https://oauth2.googleapis.com/token',http_build_query([
-        'grant_type'=>'urn:ietf:params:oauth:grant-type:jwt-bearer','assertion'=>$jwt.'.'.b64url($signature)
-    ]),['Content-Type: application/x-www-form-urlencoded']);
-    if (!is_string($token['access_token'] ?? null)) throw new RuntimeException('No access token');
+    // Reuse the production connection used by conference-feedback.php.
+    $pdo = require dirname(__DIR__) . '/.private/db.php';
+    if (!$pdo instanceof PDO) throw new RuntimeException('DB unavailable');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $id=bin2hex(random_bytes(8));
     $date=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d H:i:s');
-    $range="'".str_replace("'","''",$tab)."'!A:H";
-    $url='https://sheets.googleapis.com/v4/spreadsheets/'.rawurlencode($spreadsheet).'/values/'.rawurlencode($range).':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS';
-    $payload=json_encode(['majorDimension'=>'ROWS','values'=>[[$date,$id,$roleLabel,$org,$contact,$topic,$description,$schema['severity'][$si]]]],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-    $result=postGoogle($url,$payload,['Content-Type: application/json','Authorization: Bearer '.$token['access_token']]);
-    if ((int)($result['updates']['updatedRows'] ?? 0)!==1) throw new RuntimeException('Append not confirmed');
+    $stmt=$pdo->prepare('INSERT INTO project_feedback (reference_id, created_at, employee_category, organization, contact, topic, description, severity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    $stmt->execute([$id,$date,$roleLabel,$org!==''?$org:null,$contact!==''?$contact:null,$topic,$description,$schema['severity'][$si]]);
+    if ($stmt->rowCount()!==1) throw new RuntimeException('Insert not confirmed');
     reply(201,['ok'=>true,'id'=>$id]);
 } catch (Throwable $e) {
-    // Never log free text, credentials, request bodies or Google response bodies.
-    error_log('Project feedback: write not confirmed');
+    error_log('Project feedback: database write not confirmed');
     fail(503,'Сохранение не подтверждено. Если ошибка повторяется, обратитесь в Референс-центр.');
 }
