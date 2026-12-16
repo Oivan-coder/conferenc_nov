@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS project_feedback (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    reference_id CHAR(16) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    employee_category VARCHAR(255) NOT NULL,
+    organization VARCHAR(255) DEFAULT NULL,
+    contact VARCHAR(255) DEFAULT NULL,
+    topic VARCHAR(500) NOT NULL,
+    description TEXT NOT NULL,
+    severity VARCHAR(100) NOT NULL,
+    status ENUM('new', 'in_progress', 'resolved') NOT NULL DEFAULT 'new',
+    assigned_to VARCHAR(255) DEFAULT NULL,
+    internal_comment TEXT DEFAULT NULL,
+    resolved_at DATETIME DEFAULT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_reference_id (reference_id),
+    KEY idx_status (status),
+    KEY idx_created_at (created_at),
+    KEY idx_severity (severity)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
