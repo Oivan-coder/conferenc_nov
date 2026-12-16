@@ -82,11 +82,14 @@ if (time()-(int)($_SESSION['last_attempt'] ?? 0)<15) {session_write_close();fail
 $_SESSION['last_attempt']=time();
 session_write_close();
 try {
-    $configPath=getenv('RCLSMO_FEEDBACK_CONFIG') ?: dirname((string)$_SERVER['DOCUMENT_ROOT']).'/rclsmo-feedback.json';
+    $configPath=getenv('RCLSMO_FEEDBACK_CONFIG') ?: dirname((string)$_SERVER['DOCUMENT_ROOT']).'/private/feedback/rclsmo-feedback.json';
     $cfg=privateFile($configPath);
     // Disabled until operator has approved data handling and completed hosting setup.
     if (($cfg['enabled'] ?? false)!==true) fail(503,'Приём обращений пока не открыт.');
-    $key=privateFile((string)($cfg['service_account_file'] ?? ''));
+    $keyPath=(string)($cfg['service_account_file'] ?? '');
+    if ($keyPath==='') throw new RuntimeException('Service account path missing');
+    if ($keyPath[0] !== '/') $keyPath=dirname($configPath).'/'.$keyPath;
+    $key=privateFile($keyPath);
     $spreadsheet=(string)($cfg['spreadsheet_id'] ?? '');
     $tab=(string)($cfg['sheet_name'] ?? 'Обратная связь — сайт');
     if (!preg_match('/^[A-Za-z0-9_-]+$/D',$spreadsheet) || $tab==='') throw new RuntimeException('Invalid spreadsheet config');
