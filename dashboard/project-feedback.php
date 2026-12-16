@@ -60,7 +60,7 @@ try {
         header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="project-feedback.csv"');
         $out=fopen('php://output','wb');fwrite($out,"\xEF\xBB\xBF");
-        fputcsv($out,['ID','Номер обращения','Дата МСК','Категория','МО','Контакт организации','Тема','Описание','Критичность','Статус','Ответственный','Внутренний комментарий','Дата закрытия МСК'],';','"','');
+        fputcsv($out,['ID','Номер обращения','Дата МСК','Категория','МО','Контакт','Тема','Описание','Критичность','Статус','Ответственный','Внутренний комментарий','Дата закрытия МСК'],';','"','');
         while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
             $row['status']=$statuses[$row['status']]??$row['status'];
             fputcsv($out,array_map('pfCsv',array_values($row)),';','"','');
