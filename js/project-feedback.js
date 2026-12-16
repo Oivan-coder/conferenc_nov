@@ -19,6 +19,8 @@
   desc.addEventListener('input',()=>document.querySelector('#pf-count').textContent=desc.value.length+' / 4000');
   document.querySelector('#pf-new').addEventListener('click',()=>{success.hidden=true;form.hidden=false;role.focus({preventScroll:true});form.scrollIntoView({block:'start',behavior:'instant'});});
   document.querySelector('#pf-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(receipt.textContent);copyStatus.textContent='Номер скопирован.';}catch{copyStatus.textContent='Не удалось скопировать автоматически. Выделите номер и скопируйте вручную.';}});
+  const releaseNotice=document.querySelector('#pf-release-notice');
+  fetch('/api/project-feedback.php',{cache:'no-store',credentials:'same-origin'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{releaseNotice.hidden=data.public_enabled===true;}).catch(()=>{releaseNotice.hidden=false;});
   fetch('/project-feedback/schema.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{
     schema=data;schema.roles.forEach((r,i)=>role.add(new Option(r.label,String(i))));
     schema.severity.forEach((v,i)=>{const label=document.createElement('label'),input=document.createElement('input'),dot=document.createElement('span'),text=document.createElement('span');input.type='radio';input.name='severity';input.value=String(i);input.required=true;dot.className='pf-dot pf-dot-'+i;dot.setAttribute('aria-hidden','true');text.textContent=v;label.append(input,dot,text);document.querySelector('#pf-severity').append(label);});

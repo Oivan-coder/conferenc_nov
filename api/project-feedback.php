@@ -26,7 +26,12 @@ function option(array $data, string $name, array $options): int {
     }
     return (int)$value;
 }
-if (($_SERVER['REQUEST_METHOD'] ?? '')!=='POST') {header('Allow: POST');fail(405,'Используйте форму на сайте.');}
+$publicGate=dirname(__DIR__).'/.private/project-feedback-public.enabled.php';
+$publicEnabled=is_readable($publicGate) && (require $publicGate)===true;
+if (($_SERVER['REQUEST_METHOD'] ?? '')==='GET') {
+    reply(200,['ok'=>true,'public_enabled'=>$publicEnabled]);
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '')!=='POST') {header('Allow: GET, POST');fail(405,'Используйте форму на сайте.');}
 if (!in_array($_SERVER['HTTP_ORIGIN'] ?? '', ['https://rclsmo.ru','https://www.rclsmo.ru'], true)) fail(403,'Недопустимый источник запроса.');
 if (strtolower(trim(explode(';',$_SERVER['CONTENT_TYPE'] ?? '')[0]))!=='application/json') fail(415,'Недопустимый формат запроса.');
 if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0)>65536) fail(413,'Слишком большой запрос.');
@@ -50,8 +55,6 @@ $org=field($data,'org',200);
 $contact=field($data,'contact',200);
 $description=field($data,'description',4000,true);
 // Until explicit production activation, only authenticated operators may submit synthetic tests.
-$publicGate=dirname(__DIR__).'/.private/project-feedback-public.enabled.php';
-$publicEnabled=is_readable($publicGate) && (require $publicGate)===true;
 if (!$publicEnabled) {
     if (!session_start()) fail(503,'Форма временно недоступна.');
     $adminGate=dirname(__DIR__).'/.private/project-feedback-admin.enabled.php';
@@ -73,11 +76,32 @@ try {
     $pdo = require dirname(__DIR__) . '/.private/db.php';
     if (!$pdo instanceof PDO) throw new RuntimeException('DB unavailable');
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $id=bin2hex(random_bytes(8));
-    $date=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d H:i:s');
-    $stmt=$pdo->prepare('INSERT INTO project_feedback (reference_id, created_at, employee_category, organization, contact, topic, description, severity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-    $stmt->execute([$id,$date,$roleLabel,$org!==''?$org:null,$contact!==''?$contact:null,$topic,$description,$schema['severity'][$si]]);
-    if ($stmt->rowCount()!==1) throw new RuntimeException('Insert not confirmed');
+    $lockHeld=false;
+    $limited=false;
+    try {
+        if ($publicEnabled) {
+            // Global cap without collecting IP addresses.
+            $lockHeld=(int)$pdo->query("SELECT GET_LOCK('rclsmo_project_feedback_rate', 2)")->fetchColumn()===1;
+            if (!$lockHeld) throw new RuntimeException('Rate limiter busy');
+            $clock=new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow'));
+            $rate=$pdo->prepare('SELECT COUNT(*) FROM project_feedback WHERE created_at >= ?');
+            $rate->execute([$clock->modify('-1 minute')->format('Y-m-d H:i:s')]);
+            $limited=(int)$rate->fetchColumn()>=60;
+            $rate->execute([$clock->modify('-1 hour')->format('Y-m-d H:i:s')]);
+            $limited=$limited||(int)$rate->fetchColumn()>=300;
+            $rate->closeCursor();
+        }
+        if (!$limited) {
+            $id=bin2hex(random_bytes(8));
+            $date=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d H:i:s');
+            $stmt=$pdo->prepare('INSERT INTO project_feedback (reference_id, created_at, employee_category, organization, contact, topic, description, severity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$id,$date,$roleLabel,$org!==''?$org:null,$contact!==''?$contact:null,$topic,$description,$schema['severity'][$si]]);
+            if ($stmt->rowCount()!==1) throw new RuntimeException('Insert not confirmed');
+        }
+    } finally {
+        if ($lockHeld) $pdo->query("SELECT RELEASE_LOCK('rclsmo_project_feedback_rate')");
+    }
+    if ($limited) {header('Retry-After: 60');fail(429,'Слишком много обращений. Повторите попытку позднее.');}
     reply(201,['ok'=>true,'id'=>$id]);
 } catch (Throwable $e) {
     error_log('Project feedback: database write not confirmed');
